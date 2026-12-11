@@ -34,6 +34,14 @@
   // 校区存储键（防御：测试/旧环境下 App.campus 可能未就绪 → 回退泉山原键，零回归）
   function _schedKey() { return (App.campus && App.campus.scheduleKey) ? App.campus.scheduleKey() : 'schedule'; }
   function _schedsKey() { return (App.campus && App.campus.schedulesKey) ? App.campus.schedulesKey() : 'schedules'; }
+  // 子工作台：只读镜像总台课程表（与课程表模块同源）
+  function _isSub() { return !!(App.subContext && App.subContext.isSub && App.subContext.isSub()); }
+  function _readStore(key) {
+    if (_isSub()) {
+      try { var md = (App.subContext.getMasterData && App.subContext.getMasterData()) || {}; if (md[key] !== undefined) return md[key]; } catch (e) {}
+    }
+    return App.store.get(key);
+  }
 
   // ---------- 工具 ----------
   // 学科组归一（与 teachers.js canonSubject 保持一致：数学/英语/文综/理综）
@@ -81,7 +89,7 @@
   }
 
   function readSchedule() {
-    var d = App.store.get(_schedKey()) || {};
+    var d = _readStore(_schedKey()) || {};
     return {
       weekStartDate: d.weekStartDate || null,
       weekEndDate: d.weekEndDate || null,
@@ -92,9 +100,9 @@
   // 取某周的课程表：优先 schedules 多周存档；其次活动 schedule 恰为该周；否则 null
   // 这样任意已存档周都能在 KPI 视图实时重算（而非只读归档）
   function scheduleForWeek(weekStart) {
-    var map = App.store.get(_schedsKey()) || {};
+    var map = _readStore(_schedsKey()) || {};
     if (map[weekStart]) return map[weekStart];
-    var s = App.store.get(_schedKey()) || {};
+    var s = _readStore(_schedKey()) || {};
     if (s.weekStartDate === weekStart) return s;
     return null;
   }
@@ -102,6 +110,7 @@
   // 选择状态（以教师姓名为键；null = 全部选中）
   // 是否可自动抓取：已登录（sync 状态 ok）且已配置抓取服务
   function canAutoFetch() {
+    if (_isSub()) return false; // 子台只读，课程表由总台抓取
     if (!(App.sync && App.sync.getStatus && App.sync.getStatus() === 'ok')) return false;
     if (!(typeof window !== 'undefined' && window.APP_CONFIG && window.APP_CONFIG.COURSE_FETCH_WORKER_URL)) return false;
     return true;
@@ -266,7 +275,7 @@
     _lastRenderedWeek = weekStart;
 
     var isLive = !!sch;     // 该周有课程表存档（活动周或历史周）即可实时重算
-    var activeWeekStart = (App.store.get(_schedKey()) || {}).weekStartDate;
+    var activeWeekStart = (_readStore(_schedKey()) || {}).weekStartDate;
     var isActiveWeek = !!(sch && sch.weekStartDate === activeWeekStart);
     var snap = isLive ? null : (getSnapshots()[weekStart] || null);
 
@@ -352,10 +361,12 @@
     if (isLive) {
       html += '<button class="btn btn-ghost btn-sm" onclick="App.views.weeklyKpi.selectAll(true)">全选</button>';
       html += '<button class="btn btn-ghost btn-sm" onclick="App.views.weeklyKpi.selectAll(false)">全不选</button>';
-      html += '<button class="btn btn-secondary btn-sm" onclick="App.views.weeklyKpi.editSchedule()">' + U.svgIcon('edit', 14) + ' 编辑此周课程表</button>';
-      html += '<button class="btn btn-secondary btn-sm" onclick="App.views.weeklyKpi.saveSnapshot()">' + U.svgIcon('save', 14) + ' 保存本周快照</button>';
-      html += '<button class="btn btn-secondary btn-sm" onclick="App.views.weeklyKpi.archiveToDataCenter()">' + U.svgIcon('database', 14) + ' 归档到数据中心</button>';
-    } else if (snap) {
+      if (!_isSub()) {
+        html += '<button class="btn btn-secondary btn-sm" onclick="App.views.weeklyKpi.editSchedule()">' + U.svgIcon('edit', 14) + ' 编辑此周课程表</button>';
+        html += '<button class="btn btn-secondary btn-sm" onclick="App.views.weeklyKpi.saveSnapshot()">' + U.svgIcon('save', 14) + ' 保存本周快照</button>';
+        html += '<button class="btn btn-secondary btn-sm" onclick="App.views.weeklyKpi.archiveToDataCenter()">' + U.svgIcon('database', 14) + ' 归档到数据中心</button>';
+      }
+    } else if (snap && !_isSub()) {
       html += '<button class="btn btn-ghost btn-sm" onclick="App.views.weeklyKpi.deleteSnapshot(\'' + weekStart + '\')">删除该周快照</button>';
     }
     html += '<button class="btn btn-primary btn-sm" onclick="App.views.weeklyKpi.exportImage()">' + U.svgIcon('image', 14) + ' 导出图片</button>';

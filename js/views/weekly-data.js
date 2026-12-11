@@ -215,7 +215,9 @@
   function onMonthChange(v) { _month = v; render(); }
 
   function archiveCurrent() {
-    var sch = App.store.get((App.campus && App.campus.scheduleKey) ? App.campus.scheduleKey() : 'schedule') || {};
+    var _sk = (App.campus && App.campus.scheduleKey) ? App.campus.scheduleKey() : 'schedule';
+    var _md = (App.subContext && App.subContext.isSub && App.subContext.isSub() && App.subContext.getMasterData) ? (App.subContext.getMasterData() || {}) : null;
+    var sch = ((_md && _md[_sk] !== undefined) ? _md[_sk] : App.store.get(_sk)) || {};
     if (!sch.weekStartDate) { App.util.toast('请先在「课程表」设置并保存本周', 'warn'); return; }
     var info = App.weeklyCycle.artMonthOfDate(sch.weekStartDate);
     if (!info) { App.util.toast('无法解析当前周', 'bad'); return; }

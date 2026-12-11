@@ -65,7 +65,9 @@
     opts = opts || {};
     var wk = App.weeklyCycle.resolveWeek(artMonth, weekNo);
     if (!wk) return null;
-    var sch = App.store.get((App.campus && App.campus.scheduleKey) ? App.campus.scheduleKey() : 'schedule') || {};
+    var _sk = (App.campus && App.campus.scheduleKey) ? App.campus.scheduleKey() : 'schedule';
+    var _md = (App.subContext && App.subContext.isSub && App.subContext.isSub() && App.subContext.getMasterData) ? (App.subContext.getMasterData() || {}) : null;
+    var sch = ((_md && _md[_sk] !== undefined) ? _md[_sk] : App.store.get(_sk)) || {};
     var schedule = {
       weekStartDate: sch.weekStartDate || null,
       weekEndDate: sch.weekEndDate || null,
