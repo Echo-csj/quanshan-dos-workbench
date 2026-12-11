@@ -31,6 +31,10 @@
   var _fetchAttempted = {};       // 已对该周发起过自动抓取（避免重渲染重复触发）
   var _lastRenderedWeek = null;   // 上次渲染的周（区分「切周」与「切筛选」）
 
+  // 校区存储键（防御：测试/旧环境下 App.campus 可能未就绪 → 回退泉山原键，零回归）
+  function _schedKey() { return (App.campus && App.campus.scheduleKey) ? App.campus.scheduleKey() : 'schedule'; }
+  function _schedsKey() { return (App.campus && App.campus.schedulesKey) ? App.campus.schedulesKey() : 'schedules'; }
+
   // ---------- 工具 ----------
   // 学科组归一（与 teachers.js canonSubject 保持一致：数学/英语/文综/理综）
   // 统一委托 kpi-engine，确保与数据中心归档口径一致（零回归）
@@ -77,7 +81,7 @@
   }
 
   function readSchedule() {
-    var d = App.store.get('schedule') || {};
+    var d = App.store.get(_schedKey()) || {};
     return {
       weekStartDate: d.weekStartDate || null,
       weekEndDate: d.weekEndDate || null,
@@ -88,9 +92,9 @@
   // 取某周的课程表：优先 schedules 多周存档；其次活动 schedule 恰为该周；否则 null
   // 这样任意已存档周都能在 KPI 视图实时重算（而非只读归档）
   function scheduleForWeek(weekStart) {
-    var map = App.store.get('schedules') || {};
+    var map = App.store.get(_schedsKey()) || {};
     if (map[weekStart]) return map[weekStart];
-    var s = App.store.get('schedule') || {};
+    var s = App.store.get(_schedKey()) || {};
     if (s.weekStartDate === weekStart) return s;
     return null;
   }
@@ -262,7 +266,7 @@
     _lastRenderedWeek = weekStart;
 
     var isLive = !!sch;     // 该周有课程表存档（活动周或历史周）即可实时重算
-    var activeWeekStart = (App.store.get('schedule') || {}).weekStartDate;
+    var activeWeekStart = (App.store.get(_schedKey()) || {}).weekStartDate;
     var isActiveWeek = !!(sch && sch.weekStartDate === activeWeekStart);
     var snap = isLive ? null : (getSnapshots()[weekStart] || null);
 
@@ -321,6 +325,14 @@
     // 工具栏：左侧 人工月 + 周次 + 科组筛选，右侧操作
     html += '<div class="teacher-toolbar">';
     html += '<div class="teacher-filters">';
+    if (App.campus) {
+      var _cc = App.campus.active();
+      html += '<div class="seg" style="margin-right:4px">';
+      App.campus.list().forEach(function (c) {
+        html += '<button type="button" class="' + (c.id === _cc ? 'active' : '') + '" onclick="App.views.weeklyKpi.setCampus(\'' + c.id + '\')">' + U.escapeHtml(c.name) + '</button>';
+      });
+      html += '</div>';
+    }
     html += App.components.monthWeekPicker.html({
       month: _artMonth,
       week: _weekNo,
@@ -371,6 +383,14 @@
 
   // ---------- 交互 ----------
   function onMonthChange(v) { _artMonth = v; _weekNo = 1; render(); }
+  // 切换校区：改活动校区→重算本周 KPI（课程表读取随之切到该校区）
+  function setCampus(id) {
+    App.campus.set(id);
+    _fetchAttempted = {};
+    _fetchFailedWeeks = {};
+    render();
+    App.util.toast('已切换到' + App.campus.name(id) + ' KPI', 'ok');
+  }
   function onWeekChange(v) { _weekNo = parseInt(v, 10) || 1; render(); }
   function onFilterChange(v) { _filterGroup = v; render(); }
   // 供其它视图跳转到本视图并定位到指定人工月+周次（零耦合）
@@ -704,6 +724,7 @@
   App.views.weeklyKpi = {
     onMonthChange: onMonthChange,
     onWeekChange: onWeekChange,
+    setCampus: setCampus,
     onFilterChange: onFilterChange,
     setWeek: setWeek,
     toggleTeacher: toggleTeacher,

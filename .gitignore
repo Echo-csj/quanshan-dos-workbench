@@ -3,6 +3,9 @@
 .DS_Store
 *.log
 
+# 课程表抓取服务本地环境（含源站账号密码，务必勿提交）
+server-fetch-schedule/.env
+
 # 密钥 / 未测试迁移文件：切勿提交到公开仓库（避免泄露 \+ 避免把未测 DB 改动推上线）
 supabase/
 COURSE_FETCH_SETUP.md

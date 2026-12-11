@@ -29,16 +29,21 @@ import { resolve, dirname } from 'node:path';
 
 // ---------- 配置（来自环境变量）----------
 const cleanSecret = (v) => (v || '').replace(/[^\x20-\x7e]/g, '').trim();
-function cfg() {
+// 校区：quanshan（泉山，默认，沿用原 SOURCE_USER/SOURCE_PASS）/ zheshi（哲师，用 SOURCE_USER_ZHESHI/SOURCE_PASS_ZHESHI）
+function cfg(campus) {
+  var cp = campus === 'zheshi' ? 'zheshi' : 'quanshan';
+  var zs = cp === 'zheshi';
   return {
+    CAMPUS: cp,
     SUPABASE_URL: (process.env.SUPABASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, ''),
     SERVICE_ROLE: cleanSecret(process.env.SERVICE_ROLE_KEY || ''),
     OWNER_USER_ID: cleanSecret(process.env.OWNER_USER_ID || ''),
     CRON_SECRET: cleanSecret(process.env.CRON_SECRET || ''),
     SOURCE_BASE_URL: (process.env.SOURCE_BASE_URL || 'http://zyg.91paike.com').replace(/\/$/, '').trim(),
     SOURCE_MODULE: (process.env.SOURCE_MODULE || '400002').trim(),
-    SOURCE_USER: (process.env.SOURCE_USER || '').trim(),
-    SOURCE_PASS: (process.env.SOURCE_PASS || '').trim(),
+    SOURCE_DEPT: (process.env[zs ? 'SOURCE_DEPT_ZHESHI' : 'SOURCE_DEPT'] || '1').trim(),
+    SOURCE_USER: (process.env[zs ? 'SOURCE_USER_ZHESHI' : 'SOURCE_USER'] || '').trim(),
+    SOURCE_PASS: (process.env[zs ? 'SOURCE_PASS_ZHESHI' : 'SOURCE_PASS'] || '').trim(),
   };
 }
 
@@ -61,6 +66,8 @@ async function verifyUserJWT(jwt, C) {
 }
 
 const KIND = 'schedule_fetch';
+// 每个校区抓取结果写回独立的 shared_link.kind，互不覆盖（泉山保持原 kind 零回归）
+function kindForCampus(campus) { return campus === 'zheshi' ? 'schedule_fetch_zheshi' : KIND; }
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const PORT = parseInt(process.env.FETCH_PORT || '28888', 10);
 const ALLOW_ORIGIN = (process.env.ALLOW_ORIGIN || 'https://echo-csj.github.io')
@@ -270,7 +277,7 @@ function buildWeekUrl(C, mondayIso) {
   const sun = new Date(Date.UTC(y, m - 1, d));
   sun.setUTCDate(sun.getUTCDate() + 6); // 纯 UTC 运算，避免时区偏移
   const sy = sun.getUTCFullYear(), sm = sun.getUTCMonth() + 1, sd = sun.getUTCDate();
-  return `${C.SOURCE_BASE_URL}/schedules.aspx?module=${C.SOURCE_MODULE}&dept=1&owner=teacher&period=week&y=${sy}&m=${sm}&d=${sd}`;
+  return `${C.SOURCE_BASE_URL}/schedules.aspx?module=${C.SOURCE_MODULE}&dept=${C.SOURCE_DEPT || '1'}&owner=teacher&period=week&y=${sy}&m=${sm}&d=${sd}`;
 }
 
 // 登录源站，返回已登录的课表页 HTML（当前周，未导航）
@@ -463,7 +470,7 @@ async function loginAndFetch(C, weekStartDate) {
 }
 
 // ---------- 写回自建 Supabase（直接调 REST API，service_role 绕过 RLS）----------
-async function upsertShared(C, userId, payload) {
+async function upsertShared(C, userId, payload, kind) {
   const url = `${C.SUPABASE_URL}/rest/v1/shared_link?on_conflict=user_id,kind`;
   const res = await fetch(url, {
     method: 'POST',
@@ -473,7 +480,7 @@ async function upsertShared(C, userId, payload) {
       'Content-Type': 'application/json',
       'Prefer': 'resolution=merge-duplicates',
     },
-    body: JSON.stringify({ user_id: userId, kind: KIND, payload }),
+    body: JSON.stringify({ user_id: userId, kind: kind || KIND, payload }),
   });
   if (!res.ok) {
     const txt = await res.text();
@@ -484,9 +491,11 @@ async function upsertShared(C, userId, payload) {
 
 // ---------- 主逻辑 ----------
 // opts.weekStartDate：可选，目标周周一(YYYY-MM-DD)；缺省=当前周
+// opts.campus：可选，'quanshan'(默认) 或 'zheshi'；决定用哪套源站账号、写回哪个 kind
 async function runFetch(debug, opts) {
-  const C = cfg();
-  if (!C.SOURCE_USER || !C.SOURCE_PASS) throw new Error('源站账号未配置（SOURCE_USER / SOURCE_PASS）');
+  const campus = (opts && opts.campus === 'zheshi') ? 'zheshi' : 'quanshan';
+  const C = cfg(campus);
+  if (!C.SOURCE_USER || !C.SOURCE_PASS) throw new Error(campus + ' 源站账号未配置（' + (campus === 'zheshi' ? 'SOURCE_USER_ZHESHI / SOURCE_PASS_ZHESHI' : 'SOURCE_USER / SOURCE_PASS') + '）');
   if (!(C.SERVICE_ROLE && C.OWNER_USER_ID)) throw new Error('Supabase 配置缺失（SERVICE_ROLE_KEY / OWNER_USER_ID）');
 
   const ws = (opts && /^\d{4}-\d{2}-\d{2}$/.test(opts.weekStartDate || '')) ? opts.weekStartDate : null;
@@ -543,9 +552,9 @@ async function runFetch(debug, opts) {
   }
 
   const schedule = await loginAndFetch(C, ws);
-  const payload = { schedule, fetchedAt: schedule.fetchedAt, source: 'fetch' };
-  await upsertShared(C, C.OWNER_USER_ID, payload);
-  return { ok: true, teachers: schedule.teachers.length, fetchedAt: schedule.fetchedAt, weekStartDate: schedule.weekStartDate, weekEndDate: schedule.weekEndDate };
+  const payload = { schedule, fetchedAt: schedule.fetchedAt, source: 'fetch', campus: campus };
+  await upsertShared(C, C.OWNER_USER_ID, payload, kindForCampus(campus));
+  return { ok: true, campus: campus, teachers: schedule.teachers.length, fetchedAt: schedule.fetchedAt, weekStartDate: schedule.weekStartDate, weekEndDate: schedule.weekEndDate };
 }
 
 // ---------- HTTP 服务 ----------
@@ -572,8 +581,9 @@ const server = http.createServer(async (req, res) => {
     let bodyObj = {};
     try { bodyObj = JSON.parse(bodyStr || '{}'); } catch { bodyObj = {}; }
     const reqWeek = /^\d{4}-\d{2}-\d{2}$/.test(bodyObj.weekStartDate) ? bodyObj.weekStartDate : null;
+    const reqCampus = bodyObj.campus === 'zheshi' ? 'zheshi' : 'quanshan';
 
-    const C = cfg();
+    const C = cfg(reqCampus);
     const cronSecret = req.headers['x-cron-secret'] || '';
     const authHeader = req.headers['authorization'] || '';
     const jwt = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -591,7 +601,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const debug = req.headers['x-debug'] || '';
-    const result = await runFetch(debug, { weekStartDate: reqWeek });
+    const result = await runFetch(debug, { weekStartDate: reqWeek, campus: reqCampus });
     res.writeHead(200, { 'content-type': 'application/json', ...cors });
     res.end(JSON.stringify(result));
   } catch (e) {
@@ -617,7 +627,14 @@ if (isMain) {
   setInterval(() => {
     const d = new Date();
     if (d.getHours() === sh && d.getMinutes() === sm) {
-      runFetch().then((r) => console.log('[schedule-fetch] 定时抓取完成:', r)).catch((e) => console.error('[schedule-fetch] 定时抓取失败:', e.message));
+      // 两校区各自抓取、独立写回不同 kind；任一失败不影响另一校区
+      ['quanshan', 'zheshi'].forEach(function (cp) {
+        const configured = cp !== 'zheshi' || !!(process.env.SOURCE_USER_ZHESHI && process.env.SOURCE_PASS_ZHESHI);
+        if (!configured) return; // 哲师账号未配置则跳过，不影响泉山
+        runFetch('', { campus: cp })
+          .then((r) => console.log('[schedule-fetch] 定时抓取完成[' + cp + ']:', r))
+          .catch((e) => console.error('[schedule-fetch] 定时抓取失败[' + cp + ']:', e.message));
+      });
     }
   }, 60 * 1000);
 
@@ -631,4 +648,5 @@ export {
   mondayOf, weekDiff, extractWeekDates, buildWeekUrl,
   extractInputFields, navigateToWeek, doLogin, parse91paikeSchedule,
   normalizeSchedule, thisMonday, thisSunday, MAX_WEEK_STEPS,
+  cfg, kindForCampus,
 };

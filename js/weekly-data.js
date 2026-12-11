@@ -65,7 +65,7 @@
     opts = opts || {};
     var wk = App.weeklyCycle.resolveWeek(artMonth, weekNo);
     if (!wk) return null;
-    var sch = App.store.get('schedule') || {};
+    var sch = App.store.get((App.campus && App.campus.scheduleKey) ? App.campus.scheduleKey() : 'schedule') || {};
     var schedule = {
       weekStartDate: sch.weekStartDate || null,
       weekEndDate: sch.weekEndDate || null,

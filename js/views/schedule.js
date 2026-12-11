@@ -11,6 +11,39 @@
   var DAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   var DEFAULT_PERIODS = ['08:00-10:00', '10:10-12:10', '12:50-14:50', '15:00-17:00', '17:30-19:30', '19:40-21:40'];
 
+  /* ---------------- 校区维度（泉山 / 哲师）----------------
+     默认校区 = 泉山，所有旧存储键名（schedule / schedules / schedule_fetch）保持不变 → 零回归。
+     切到哲师时改为读写独立键（schedule_zheshi / schedules_zheshi / schedule_fetch_zheshi），
+     两校区课程表互不覆盖。切换状态存 App.store（随整档同步）。 */
+  var CAMPUSES = [
+    { id: 'quanshan', name: '泉山校区' },
+    { id: 'zheshi', name: '哲师校区' }
+  ];
+  function normCampus(id) { return id === 'zheshi' ? 'zheshi' : 'quanshan'; }
+  // 内部读取用（防御：测试/旧环境下 App.campus 可能被替换 → 回退泉山原键，零回归）
+  function _schedKey() { return (App.campus && App.campus.scheduleKey) ? App.campus.scheduleKey() : 'schedule'; }
+  function _schedsKey() { return (App.campus && App.campus.schedulesKey) ? App.campus.schedulesKey() : 'schedules'; }
+  function _activeCampus() { return (App.campus && App.campus.active) ? App.campus.active() : 'quanshan'; }
+  App.campus = {
+    list: function () { return CAMPUSES.slice(); },
+    active: function () { return normCampus((typeof App.store !== 'undefined') ? App.store.get('activeCampus') : null); },
+    name: function (id) {
+      var c = normCampus(id);
+      for (var i = 0; i < CAMPUSES.length; i++) if (CAMPUSES[i].id === c) return CAMPUSES[i].name;
+      return c;
+    },
+    set: function (id) {
+      var c = normCampus(id);
+      if (App.store) App.store.set('activeCampus', c);
+      return c;
+    },
+    // 活动校区的课程表存储键（泉山=原键，零回归）
+    scheduleKey: function () { return this.active() === 'zheshi' ? 'schedule_zheshi' : 'schedule'; },
+    schedulesKey: function () { return this.active() === 'zheshi' ? 'schedules_zheshi' : 'schedules'; },
+    // 活动校区的抓取共享行 kind（泉山=原 kind，零回归）
+    fetchKind: function () { return this.active() === 'zheshi' ? 'schedule_fetch_zheshi' : 'schedule_fetch'; }
+  };
+
   // 自动抓取相关状态
   var lastFetched = null;     // 最近一次从 shared_link(kind='schedule_fetch') 读到的抓取结果
   var _dismissedKey = null;   // 已忽略的抓取时间戳，避免重复弹横幅
@@ -61,7 +94,7 @@
 
   // 读取课表存储（含缺省结构）
   function getSchedule() {
-    var d = App.store.get('schedule') || {};
+    var d = App.store.get(_schedKey()) || {};
     return {
       updatedAt: d.updatedAt || null,
       source: d.source || '',
@@ -80,28 +113,28 @@
   /* ---------------- 多周并存：周次存档（schedules 映射） ---------------- */
   // 懒迁移：schedules 为空且活动 schedule 已有周起始日时，把当前活动周种子化进 schedules
   function ensureSchedules() {
-    var map = App.store.get('schedules');
+    var map = App.store.get(_schedsKey());
     if (map && typeof map === 'object' && Object.keys(map).length) return; // 已有数据
-    var s = App.store.get('schedule') || {};
+    var s = App.store.get(_schedKey()) || {};
     if (s && s.weekStartDate && /^\d{4}-\d{2}-\d{2}$/.test(s.weekStartDate)) {
       var m2 = {}; m2[s.weekStartDate] = s;
-      App.store.set('schedules', m2);
+      App.store.set(_schedsKey(), m2);
     } else {
-      App.store.set('schedules', {});
+      App.store.set(_schedsKey(), {});
     }
   }
 
   // 写入/更新某周存档（按 weekStartDate 为键）
   function writeSchedule(data) {
     if (!data || !data.weekStartDate || !/^\d{4}-\d{2}-\d{2}$/.test(data.weekStartDate)) return;
-    var map = App.store.get('schedules') || {};
+    var map = App.store.get(_schedsKey()) || {};
     map[data.weekStartDate] = data;
-    App.store.set('schedules', map);
+    App.store.set(_schedsKey(), map);
   }
 
   // 所有已存周（按 weekStart 倒序），用于周次切换下拉
   function getScheduleWeeks() {
-    var map = App.store.get('schedules') || {};
+    var map = App.store.get(_schedsKey()) || {};
     var keys = Object.keys(map).filter(function (k) { return /^\d{4}-\d{2}-\d{2}$/.test(k); });
     keys.sort().reverse();
     return keys.map(function (k) {
@@ -120,7 +153,7 @@
   function pickerMonths(data) {
     var set = {};
     (App.weeklyCycle.recentMonths(12) || []).forEach(function (m) { set[m] = true; });
-    var map = App.store.get('schedules') || {};
+    var map = App.store.get(_schedsKey()) || {};
     Object.keys(map).forEach(function (k) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) return;
       var info = App.weeklyCycle.artMonthOfDate(k);
@@ -154,11 +187,11 @@
   // 切换到指定日期范围的周：有存档则载入，无存档则新建空白周（不写入 schedules，保存时才写）
   function switchToWeek(weekStart, weekEnd) {
     var container = document.getElementById('view-container');
-    var map = App.store.get('schedules') || {};
+    var map = App.store.get(_schedsKey()) || {};
     var wd = map[weekStart];
     if (wd) {
       var data = JSON.parse(JSON.stringify(wd));
-      App.store.set('schedule', data);
+      App.store.set(_schedKey(), data);
       renderShell(container, data);
       App.util.toast('已切换到 ' + weekStart + ' ~ ' + weekEnd + ' 周课程表', 'ok');
       return;
@@ -171,7 +204,7 @@
       periods: (cur.periods && cur.periods.length) ? cur.periods.slice() : DEFAULT_PERIODS.slice(),
       teachers: []
     };
-    App.store.set('schedule', data);
+    App.store.set(_schedKey(), data);
     renderShell(container, data);
     App.util.toast('该周暂无存档，已新建空白周 ' + weekStart + ' ~ ' + weekEnd + '，填写后保存', 'ok');
   }
@@ -187,7 +220,7 @@
       periods: (cur.periods && cur.periods.length) ? cur.periods.slice() : DEFAULT_PERIODS.slice(),
       teachers: []
     };
-    App.store.set('schedule', data);
+    App.store.set(_schedKey(), data);
     renderShell(container, data);
     App.util.toast('已新建一周（本周一 ~ 本周日），填写后保存', 'ok');
   }
@@ -195,7 +228,7 @@
   // 切换周次：选中已存周 → 载入编辑器；"新建周" → 新建本周空白周
   function switchWeek(val) {
     if (val === '__new__') { newThisWeek(); return; }
-    var map = App.store.get('schedules') || {};
+    var map = App.store.get(_schedsKey()) || {};
     var wd = map[val];
     if (!wd) return;
     switchToWeek(wd.weekStartDate, wd.weekEndDate || '');
@@ -229,9 +262,9 @@
       content: '将删除「' + ws + ' ~ ' + (cur.weekEndDate || '') + '」这周的课表存档（不可恢复）。该周在 KPI / 数据中心中若已引用，将回退为快照/归档数据。',
       confirmText: '删除',
       onConfirm: function (close) {
-        var map = App.store.get('schedules') || {};
+        var map = App.store.get(_schedsKey()) || {};
         delete map[ws];
-        App.store.set('schedules', map);
+        App.store.set(_schedsKey(), map);
         if (cur.weekStartDate === ws) {
           var nd = {
             updatedAt: null, source: '', sourceUrl: '', fetchedAt: null, screenshotsCount: 0,
@@ -240,7 +273,7 @@
             periods: (cur.periods && cur.periods.length) ? cur.periods.slice() : DEFAULT_PERIODS.slice(),
             teachers: []
           };
-          App.store.set('schedule', nd);
+          App.store.set(_schedKey(), nd);
           renderShell(container, nd);
         } else {
           renderShell(container, getSchedule());
@@ -280,6 +313,14 @@
       html += '<button class="btn btn-secondary btn-sm" onclick="App.views.schedule.syncNow()">' + U.svgIcon('refresh-cw', 14) + '同步抓取</button>';
     }
     html += '</div></div>';
+    // 校区切换（泉山 / 哲师）：两校区课程表各自独立存储，互不覆盖
+    var curCampus = App.campus.active();
+    html += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">';
+    html += '<span style="font-size:12px;color:var(--text-muted)">校区</span><div class="seg">';
+    App.campus.list().forEach(function (c) {
+      html += '<button type="button" class="' + (c.id === curCampus ? 'active' : '') + '" onclick="App.views.schedule.setCampus(\'' + c.id + '\')">' + U.escapeHtml(c.name) + '</button>';
+    });
+    html += '</div><span style="font-size:12px;color:var(--text-muted)">（切换后只显示该校区的课程表，抓取也按对应校区账号进行）</span></div>';
     // 月份+周次选择器（多周并存）：与 KPI 视图同口径，选择某周后载入或新建空白周
     var pickerInfo = currentPickerInfo(data);
     html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px">';
@@ -443,7 +484,7 @@
     var data = collectData();
     data.updatedAt = new Date().toISOString();
     if (!data.source) data.source = 'manual';
-    App.store.set('schedule', data);
+    App.store.set(_schedKey(), data);
     writeSchedule(data);
     App.util.toast('课程表已保存', 'ok');
     renderShell(document.getElementById('view-container'), getSchedule());
@@ -504,7 +545,7 @@
       content: '将清除当前课程表所有内容（除非已保存过可重新导入）。此操作不可恢复。',
       confirmText: '清空',
       onConfirm: function (close) {
-        App.store.set('schedule', {
+        App.store.set(_schedKey(), {
           updatedAt: null, source: '', sourceUrl: '', fetchedAt: null, screenshotsCount: 0,
           weekStartDate: null, weekEndDate: null, periods: DEFAULT_PERIODS.slice(), teachers: []
         });
@@ -555,7 +596,7 @@
       nd.screenshotsCount = files.length;
       nd.sourceUrl = '';
       nd.fetchedAt = null;
-      App.store.set('schedule', nd);
+      App.store.set(_schedKey(), nd);
       writeSchedule(nd);
       renderShell(document.getElementById('view-container'), nd);
       App.util.toast('识别完成，请核对后点「保存课程表」', 'ok');
@@ -636,7 +677,8 @@
     if (!App.sync || !App.sync.readShared) return null;
     try {
       var rows = await App.sync.readShared();
-      var row = (rows || []).filter(function (r) { return r && r.kind === 'schedule_fetch'; })[0];
+      var wantKind = (App.campus && App.campus.fetchKind) ? App.campus.fetchKind() : 'schedule_fetch';
+      var row = (rows || []).filter(function (r) { return r && r.kind === wantKind; })[0];
       if (!row) return null;
       var p = row.payload || {};
       var sched = p.schedule;
@@ -656,7 +698,7 @@
     var wrap = document.getElementById('schedule-fetch-banner');
     if (!wrap) return;
     if (!fetched) { wrap.innerHTML = ''; return; }
-    var local = App.store.get('schedule') || {};
+    var local = App.store.get(_schedKey()) || {};
     var localTs = local.updatedAt ? new Date(local.updatedAt).getTime() : 0;
     var fetchedTs = fetched._fetchedAt ? new Date(fetched._fetchedAt).getTime() : 0;
     // 已是最新抓取版本 → 不重复弹
@@ -690,7 +732,7 @@
       periods: sched.periods || DEFAULT_PERIODS.slice(),
       teachers: sched.teachers || []
     };
-    App.store.set('schedule', data);
+    App.store.set(_schedKey(), data);
     writeSchedule(data);
     renderShell(document.getElementById('view-container'), data);
     App.util.toast('已应用抓取的课程表', 'ok');
@@ -759,7 +801,7 @@
     if (!url) throw new Error('课表自动抓取尚未配置');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) throw new Error('周次格式无效');
     var weekEnd = addDays(weekStart, 6);
-    var body = { weekStartDate: weekStart, weekEndDate: weekEnd };
+    var body = { weekStartDate: weekStart, weekEndDate: weekEnd, campus: _activeCampus() };
     var jwt = await getSessionJWT();
     App.util.toast('正在自动抓取 ' + weekStart + ' 周课程表…');
     var res = await doFetch(url, jwt, body);
@@ -786,10 +828,10 @@
       return;
     }
     // 目标周 = 当前查看周（看历史周就抓历史周，看本周就抓本周）
-    var cur = App.store.get('schedule') || {};
+    var cur = App.store.get(_schedKey()) || {};
     var ws = /^\d{4}-\d{2}-\d{2}$/.test(cur.weekStartDate) ? cur.weekStartDate : thisMonday();
     var we = /^\d{4}-\d{2}-\d{2}$/.test(cur.weekEndDate) ? cur.weekEndDate : thisSunday();
-    var body = { weekStartDate: ws, weekEndDate: we };
+    var body = { weekStartDate: ws, weekEndDate: we, campus: _activeCampus() };
     // 手动触发：用当前登录用户的 Supabase 会话 JWT 鉴权（前端不再下发任何密钥，避免 cron secret 暴露）
     var jwt = await getSessionJWT();
     App.util.toast('正在从源站抓取 ' + ws + ' ~ ' + we + ' 周课程表…');
@@ -841,6 +883,19 @@
     }
   }
 
+  /* ---------------- 校区切换 ---------------- */
+  // 切换校区：改活动校区→重渲染该校区的课程表，并刷新抓取横幅（读对应校区 kind）
+  function setCampus(id) {
+    var c = App.campus.set(id);
+    _pickerMonth = null;
+    _dismissedKey = null;
+    var container = document.getElementById('view-container');
+    renderShell(container, getSchedule());
+    setupFetchRealtime();
+    refreshFetchBanner();
+    App.util.toast('已切换到' + App.campus.name(c) + '课程表', 'ok');
+  }
+
   /* ---------------- 日期选择模式（周度 / 月度） ---------------- */
   // 切换日期选择模式：保留教师/节次等已编辑内容，仅切换日期选取方式
   function setScheduleMode(mode) {
@@ -857,7 +912,7 @@
       if (!data.weekStartDate) data.weekStartDate = thisMonday();
       if (!data.weekEndDate) data.weekEndDate = thisSunday();
     }
-    App.store.set('schedule', data);
+    App.store.set(_schedKey(), data);
     renderShell(document.getElementById('view-container'), data);
   }
 
@@ -867,7 +922,7 @@
     var data = collectData();
     data.scheduleMode = 'monthly';
     data.selMonth = val;
-    App.store.set('schedule', data);
+    App.store.set(_schedKey(), data);
     renderShell(document.getElementById('view-container'), data);
   }
   /* ---------------- 对外 ---------------- */
@@ -888,6 +943,8 @@
     dismissFetchBanner: dismissFetchBanner,
     // 供未来「自动抓取」接入：把抓取/视觉模型返回的 JSON 归一到标准结构
     normalizeImport: normalizeData,
+    // 校区切换（泉山 / 哲师）
+    setCampus: setCampus,
     // 日期选择模式（周度 / 月度）
     setScheduleMode: setScheduleMode,
     onMonthChange: onMonthChange,
