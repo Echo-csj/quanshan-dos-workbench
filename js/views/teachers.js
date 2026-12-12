@@ -30,9 +30,16 @@
   // ---------- 部门（组织归属）：教学部 / 教研部 ----------
   // 「部门」是独立于「学科组」的组织字段：学科组=数学/英语/文综/理综，部门=教学部/教研部。
   // 教师管理页按部门分栏，两栏各自统计、各自表格；未标注部门的存量数据统一视为教学部。
+  // 业务口径（用户确认）：**哲师校区对应教研部人员**——哲师校区（91paike XZ00079）课表里
+  // 出现的人即教研部；因此「归入教研部」以哲师校区课表人员为准，而不是按教研员岗位推断。
   var DEPTS = ['教学部', '教研部'];
   var DEFAULT_DEPT = '教学部';
-  var DEPT_DESC = { '教学部': '一线授课教师', '教研部': '教研员 / 课程研发' };
+  var DEPT_DESC = { '教学部': '一线授课教师', '教研部': '哲师校区教研团队' };
+  var DEPT_LABEL = { '教学部': '教学部', '教研部': '教研部（哲师校区）' };
+  var ZHESHI_DEPT = '教研部';
+  // 哲师校区的课程表存储键（见 js/views/schedule.js 的 App.campus.scheduleKey/schedulesKey）
+  var ZHESHI_SCHED_KEY = 'schedule_zheshi';
+  var ZHESHI_SCHEDS_KEY = 'schedules_zheshi';
 
   // ---------- 标签体系（可点击编辑；支持自定义）----------
   // 注：离职 / 待离职 不再作为自由标签，改由结构化 status 字段统一管理（见 statusOf）
@@ -239,7 +246,7 @@
 
     var html = '';
     html += '<div class="page-head"><h1 class="page-title">教师管理</h1>';
-    html += '<p class="page-sub">花名册 · 部门分栏（教学部 / 教研部）· 岗位英文编码 · 工龄动态计算 · 支持 Excel 批量更新</p></div>';
+    html += '<p class="page-sub">花名册 · 部门分栏（教学部 / 教研部＝哲师校区）· 岗位英文编码 · 工龄动态计算 · 支持 Excel 批量更新</p></div>';
 
     // 部门板块切换（两个板块共用一份花名册，按「部门」字段归集）
     html += '<div class="tch-dept-boards">';
@@ -289,6 +296,9 @@
     });
     html += '</div>';
     html += '<p class="tch-status-hint muted">离职教师默认隐藏于「在职中」；切到「离职教师」可查看留存信息与历史待办。当前档位共 <b>' + (filterStatus === 'left' ? statusCount.left : (filterStatus === 'all' ? teachers.length : (teachers.length - statusCount.left))) + '</b> 人。</p>';
+
+    // 教研部板块：哲师校区人员匹配提示（哲师校区 = 教研部，便于核对两处名单）
+    if (filterDept === ZHESHI_DEPT) html += zheshiBarHtml(allTeachers, isSub);
 
     // 统计条
     html += '<div class="teacher-stats">';
@@ -394,7 +404,7 @@
       html += '<span class="codebook-item"><b>' + code + '</b> ' + POSITION_CODEBOOK[code] + '</span>';
     });
     html += '</p>';
-    html += '<p class="muted">💡 <b>部门分栏</b>：顶部「教学部 / 教研部」是两个板块，共用同一份花名册，按每位教师的<b>部门</b>字段归集（未标注的老数据计入教学部）；「学科组」是另一维度（数学/英语/文综/理综），不决定板块归属。切换板块时学科组/岗位筛选会自动重置。教师<b>状态标注在姓名栏</b>：在职（绿 ●）/ 待离职（橙 ▲）/ 离职（灰 ■，姓名划线），颜色 + 图标 + 文字三重标识，色觉障碍也可辨识；顶部统计条直接显示三类人数分布；点击任意教师行可<b>编辑资料</b>（部门、学科组、岗位、学历、入职日期、证书、标签），并可删除；点击「学历」单元格可直接行内下拉选择（仅 本科 / 硕士，Esc 或点其他处取消）；标签支持「跨学科 / 离职 / 待离职」及自定义；上传 Excel 按「姓名 + 学科组」识别——已存在则更新、不存在则新增（已有标签不受影响，Excel 无学历列时不改动已有学历，无部门列时不改动已有部门）；岗位列填中文全称（如"中级教研员"）或编码（如 IIR）均可，自动归一为编码；工龄不入库，按入职日期实时计算。</p>';
+    html += '<p class="muted">💡 <b>部门分栏</b>：顶部「教学部 / 教研部」是两个板块，共用同一份花名册，按每位教师的<b>部门</b>字段归集（未标注的老数据计入教学部）；「学科组」是另一维度（数学/英语/文综/理综），不决定板块归属。<b>业务口径：哲师校区＝教研部</b>——教研部板块顶部会显示哲师校区课表人员与花名册的匹配账（已归入/待归入/课表有而花名册无），点一次即可把哲师校区人员批量归入。切换板块时学科组/岗位筛选会自动重置。教师<b>状态标注在姓名栏</b>：在职（绿 ●）/ 待离职（橙 ▲）/ 离职（灰 ■，姓名划线），颜色 + 图标 + 文字三重标识，色觉障碍也可辨识；顶部统计条直接显示三类人数分布；点击任意教师行可<b>编辑资料</b>（部门、学科组、岗位、学历、入职日期、证书、标签），并可删除；点击「学历」单元格可直接行内下拉选择（仅 本科 / 硕士，Esc 或点其他处取消）；标签支持「跨学科 / 离职 / 待离职」及自定义；上传 Excel 按「姓名 + 学科组」识别——已存在则更新、不存在则新增（已有标签不受影响，Excel 无学历列时不改动已有学历，无部门列时不改动已有部门）；岗位列填中文全称（如"中级教研员"）或编码（如 IIR）均可，自动归一为编码；工龄不入库，按入职日期实时计算。</p>';
     html += '</div>';
 
     container.innerHTML = html;
@@ -425,46 +435,104 @@
     render();
   }
 
-  // 教研部空态引导：说明「部门」字段怎么用；存量里岗位是教研员但未标部门的，可一键归入
+  // ---------- 哲师校区（= 教研部）人员口径 ----------
+  // 课程表键不在子台镜像白名单里（MIRROR_KEYS），子台需直接取总台数据
+  function readSchedKey(key) {
+    var md = (App.subContext && App.subContext.getMasterData) ? App.subContext.getMasterData() : null;
+    if (md && md[key] !== undefined) return md[key];
+    return App.store.get(key);
+  }
+
+  // 哲师校区课表里出现过的教师姓名集合：当前周 + 所有已抓取周（schedules_zheshi）
+  function zheshiNames() {
+    var out = {};
+    var cur = readSchedKey(ZHESHI_SCHED_KEY);
+    var map = readSchedKey(ZHESHI_SCHEDS_KEY) || {};
+    var weeks = [cur];
+    Object.keys(map).forEach(function(k) { weeks.push(map[k]); });
+    weeks.forEach(function(w) {
+      if (!w || !w.teachers || !w.teachers.length) return;
+      w.teachers.forEach(function(t) {
+        var n = (t && t.name) ? String(t.name).trim() : '';
+        if (n) out[n] = 1;
+      });
+    });
+    return out;
+  }
+
+  // 哲师校区人员 × 花名册 的匹配账：已归入 / 待归入 / 课表里有但花名册找不到
+  function zheshiMatch(allTeachers) {
+    var zs = Object.keys(zheshiNames());
+    var byName = {};
+    (allTeachers || []).forEach(function(t) { byName[String(t.name || '').trim()] = t; });
+    var res = { total: zs.length, inDept: 0, pending: [], missing: [] };
+    zs.forEach(function(n) {
+      var t = byName[n];
+      if (!t) { res.missing.push(n); return; }
+      if (deptOf(t) === ZHESHI_DEPT) res.inDept++;
+      else res.pending.push(t);
+    });
+    return res;
+  }
+
+  // 教研部板块的人员匹配提示条（常驻显示，便于核对两处名单是否一致）
+  function zheshiBarHtml(allTeachers, isSub) {
+    var m = zheshiMatch(allTeachers);
+    var h = '<p class="tch-status-hint tch-zs-bar muted">';
+    if (!m.total) {
+      h += '哲师校区课表尚未抓取：到「课程表 → 校区：哲师校区 → 同步抓取」后，这里会显示教研部人员匹配情况（哲师校区即教研部）。';
+      h += '</p>';
+      return h;
+    }
+    h += '哲师校区课表 <b>' + m.total + '</b> 人（= 教研部）：已归入 <b>' + m.inDept + '</b>'
+      + ' · 待归入 <b>' + m.pending.length + '</b>';
+    if (m.missing.length) {
+      h += ' · 课表中有 <b>' + m.missing.length + '</b> 个姓名在花名册里找不到（' + esc(m.missing.slice(0, 5).join('、')) + (m.missing.length > 5 ? ' 等' : '') + '），请核对姓名写法';
+    }
+    if (!isSub && m.pending.length) {
+      h += ' <button class="btn btn-secondary btn-xs" onclick="App.views.teachers.assignZheshi()">按哲师校区人员归入（' + m.pending.length + ' 人）</button>';
+    }
+    h += '</p>';
+    return h;
+  }
+
+  // 教研部空态引导：说明「部门」字段与哲师校区口径
   function deptEmptyHtml(allTeachers, isSub) {
     var h = '<div class="card tch-empty-dept">';
     h += '<h3 class="ted-h">' + esc(filterDept) + '暂无教师</h3>';
-    h += '<p class="ted-p">教师的部门归属记录在「部门」字段（教学部 / 教研部），与「学科组」是两个维度。归属方式：① 点击教师行 → 编辑资料 → 改「部门」；② Excel 批量更新时填写「部门」列一次性归入。</p>';
-    if (!isSub) h += '<p class="ted-p muted">部门字段上线前的老数据未标注部门，统一按「教学部」统计。</p>';
-    var guess = guessCandidates(allTeachers);
-    if (!isSub && filterDept === '教研部' && guess.length) {
-      h += '<p class="ted-p ted-guess">检测到 <b>' + guess.length + '</b> 位岗位为「初/中/高级教研员」的教师尚未标注部门，可按岗位一键归入教研部（归入后仍可逐个修改）。</p>';
-      h += '<button class="btn btn-secondary btn-sm" onclick="App.views.teachers.guessDept()">按岗位归入教研部（' + guess.length + ' 人）</button>';
+    if (filterDept === ZHESHI_DEPT) {
+      h += '<p class="ted-p">本项目口径：<b>哲师校区 = 教研部</b>。归入方式：① 先到「课程表 → 校区：哲师校区」同步抓取，再回到本页点上方提示条里的「按哲师校区人员归入」；② 点击教师行 → 编辑资料 → 改「部门」；③ Excel 批量更新时填写「部门」列。</p>';
+      var m = zheshiMatch(allTeachers);
+      if (m.total && !m.pending.length) {
+        h += '<p class="ted-p muted">哲师校区课表里的 ' + m.total + ' 位教师都已归入教研部，但均为离职或已被移出，故此处无在职人员。</p>';
+      } else if (!m.total) {
+        h += '<p class="ted-p muted">尚未抓取哲师校区课表，暂无人员可比对。</p>';
+      }
+    } else {
+      h += '<p class="ted-p">教师的部门归属记录在「部门」字段（教学部 / 教研部），与「学科组」是两个维度。归属方式：① 点击教师行 → 编辑资料 → 改「部门」；② Excel 批量更新时填写「部门」列一次性归入。</p>';
     }
+    if (!isSub) h += '<p class="ted-p muted">部门字段上线前的老数据未标注部门，统一按「教学部」统计。</p>';
     h += '</div>';
     return h;
   }
 
-  // 候选：教研员岗位、且尚未标注部门（部门字段为空）
-  function guessCandidates(allTeachers) {
-    return (allTeachers || []).filter(function(t) {
-      if (normDept(t && t.dept)) return false;
-      var pc = (t && t.positionCode) || '';
-      return pc === 'JIR' || pc === 'IIR' || pc === 'AIR';
-    });
-  }
-
-  // 一键按岗位归入当前部门（二次确认，列出将改动的人）
-  function guessDept() {
+  // 一键把「哲师校区课表里出现、但还没归入教研部」的教师改成教研部（二次确认，列出将改动的人）
+  function assignZheshi() {
     if (App.isSub()) { App.util.toast('子工作台只读，不可修改教师部门', 'warn'); return; }
-    var target = filterDept;
-    var guess = guessCandidates(getTeachers());
-    if (!guess.length) { App.util.toast('没有可归入的教师', 'warn'); return; }
-    var names = guess.slice(0, 8).map(function(t) { return t.name + '（' + posName(t.positionCode) + '）'; }).join('、');
-    if (guess.length > 8) names += ' 等';
-    if (!window.confirm('将以下 ' + guess.length + ' 位教师的部门改为「' + target + '」？\n\n' + names + '\n\n只改动「部门」字段，其它资料不变，之后可逐个再改。')) return;
+    var m = zheshiMatch(getTeachers());
+    if (!m.total) { App.util.toast('尚未抓取哲师校区课表，无法比对人员', 'warn'); return; }
+    if (!m.pending.length) { App.util.toast('哲师校区人员已全部归入教研部', 'ok'); return; }
+    var names = m.pending.slice(0, 8).map(function(t) { return t.name; }).join('、');
+    if (m.pending.length > 8) names += ' 等';
+    if (!window.confirm('将以下 ' + m.pending.length + ' 位教师（哲师校区课表人员）的部门改为「' + ZHESHI_DEPT + '」？\n\n' + names
+      + '\n\n只改动「部门」字段，其它资料不变，之后可逐个再改。' + (m.missing.length ? '\n\n另有 ' + m.missing.length + ' 个课表姓名在花名册中找不到：' + m.missing.join('、') : ''))) return;
     var ids = {};
-    guess.forEach(function(t) { ids[t.id] = 1; });
+    m.pending.forEach(function(t) { ids[t.id] = 1; });
     var teachers = localTeachers().slice().map(function(t) {
-      return ids[t.id] ? Object.assign({}, t, { dept: target }) : t;
+      return ids[t.id] ? Object.assign({}, t, { dept: ZHESHI_DEPT }) : t;
     });
     App.store.set('teachers', teachers);
-    App.util.toast('已将 ' + guess.length + ' 位教师归入' + target, 'ok');
+    App.util.toast('已将 ' + m.pending.length + ' 位哲师校区教师归入' + ZHESHI_DEPT, 'ok');
     render();
   }
 
@@ -649,7 +717,7 @@
     var curDept = isNew ? filterDept : deptOf(t);
     html += '<div class="ed-field"><label>部门 <span class="req">*</span></label><select class="form-input" id="ed-dept">';
     DEPTS.forEach(function(d) {
-      html += '<option value="' + d + '"' + (curDept === d ? ' selected' : '') + '>' + d + '</option>';
+      html += '<option value="' + d + '"' + (curDept === d ? ' selected' : '') + '>' + (DEPT_LABEL[d] || d) + '</option>';
     });
     if (DEPTS.indexOf(curDept) < 0) {
       html += '<option value="' + esc(curDept) + '" selected>' + esc(curDept) + '（原值）</option>';
@@ -1088,7 +1156,7 @@
     var header = ['姓名', '部门', '学科组', '岗位', '入职日期', '毕业院校', '学历', '专业', '证书'];
     var sample = ['王静静', '教学部', '数学', 'DOST', '2022-08-16', '安徽农业大学', '硕士', '农业工程', '初中数学、高中生物'];
     var blank = ['', '', '', '', '', '', '', '', ''];
-    var tipRow = ['', '（部门仅填 教学部 / 教研部）', '', '（岗位可填编码或中文全称，见"岗位编码"表；学历仅填 本科 / 硕士）', '', '', '', '', ''];
+    var tipRow = ['', '（部门仅填 教学部 / 教研部；教研部＝哲师校区）', '', '（岗位可填编码或中文全称，见"岗位编码"表；学历仅填 本科 / 硕士）', '', '', '', '', ''];
     var aoa = [header, sample, blank, tipRow];
     var ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!cols'] = [{ wch: 10 }, { wch: 9 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 26 }, { wch: 8 }, { wch: 18 }, { wch: 30 }];
@@ -1116,7 +1184,9 @@
     onSearchChange: onSearchChange,
     setStatusTab: setStatusTab,
     setDept: setDept,
-    guessDept: guessDept,
+    assignZheshi: assignZheshi,
+    zheshiMatch: zheshiMatch,
+    zheshiNames: zheshiNames,
     deptOf: deptOf,
     normDept: normDept,
     onStatusChange: onStatusChange,
