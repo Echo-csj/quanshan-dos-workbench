@@ -292,7 +292,7 @@
 
     // 统计条
     html += '<div class="teacher-stats">';
-    html += '<span class="stat-pill">共 <b>' + stats.total + '</b> 人</span>';
+    html += '<span class="stat-pill">本部门共 <b>' + stats.total + '</b> 人</span>';
     SUBJECT_GROUPS.forEach(function(sg) {
       var c = SUBJECT_COLORS[sg] || '#888';
       var mine = isSub && subName && canonSubject(subName) === sg;
