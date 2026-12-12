@@ -1,6 +1,7 @@
 /* ============================================
    teachers.js — 教师管理
    花名册展示（岗位英文编码 / 工龄动态 / 证书 chips）
+   + 部门分栏（教学部 / 教研部，各自独立统计与表格）
    + Excel 上传批量更新（字段映射容错 → 预览差异 → 确认 upsert）
    + 标准模板下载（含岗位编码对照表）
    主键 = name + subjectGroup（无工号）
@@ -26,6 +27,13 @@
 
   var SUBJECT_GROUPS = ['数学', '英语', '文综', '理综'];
 
+  // ---------- 部门（组织归属）：教学部 / 教研部 ----------
+  // 「部门」是独立于「学科组」的组织字段：学科组=数学/英语/文综/理综，部门=教学部/教研部。
+  // 教师管理页按部门分栏，两栏各自统计、各自表格；未标注部门的存量数据统一视为教学部。
+  var DEPTS = ['教学部', '教研部'];
+  var DEFAULT_DEPT = '教学部';
+  var DEPT_DESC = { '教学部': '一线授课教师', '教研部': '教研员 / 课程研发' };
+
   // ---------- 标签体系（可点击编辑；支持自定义）----------
   // 注：离职 / 待离职 不再作为自由标签，改由结构化 status 字段统一管理（见 statusOf）
   var TAG_PALETTE = ['跨学科'];
@@ -38,6 +46,7 @@
   var HEADER_MAP = {
     name:        ['姓名', '教师', '老师', '名称'],
     subjectGroup:['学科组', '科组'],
+    dept:        ['部门', '所属部门', '事业部'],
     positionCode:['岗位', '职位', '职务'],
     entryDate:   ['入职日期', '入职', '入职时间', '入职年月'],
     school:      ['毕业院校', '院校', '学校'],
@@ -54,6 +63,7 @@
   };
 
   // 视图筛选状态
+  var filterDept = DEFAULT_DEPT;  // 当前部门栏：教学部（默认）/ 教研部
   var filterSubject = '';
   var filterPos = '';
   var search = '';
@@ -81,6 +91,18 @@
     if (s.indexOf('理综') >= 0) return '理综';
     return s;
   }
+
+  // 部门归一：任何写法（教研部 / 教研 / 教学部 / 教学）归到两个标准值；
+  // 空值返回 ''（由 deptOf 兜底为教学部）；无法识别的原值保留，UI 以「原值」兜底展示
+  function normDept(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!s) return '';
+    if (s.indexOf('教研') >= 0) return '教研部';
+    if (s.indexOf('教学') >= 0) return '教学部';
+    return s;
+  }
+  // 教师的部门归属（缺省 = 教学部，兼容部门字段上线前的存量数据）
+  function deptOf(t) { return normDept(t && t.dept) || DEFAULT_DEPT; }
 
   // 渲染读取：子台视角读总台教师数据（全量只读，暂不分片）
   function getTeachers() { return (App.viewData().teachers) || []; }
@@ -184,10 +206,22 @@
     if (!container) return;
     var isSub = !!App.isSub();
     var subName = isSub && App.subContext ? App.subContext.myName() : null;
-    var teachers = getTeachers();
+    var allTeachers = getTeachers();
 
     // 权限规则：所有子工作台均可查看全部教师（不再按本科组过滤），
     // 仅隐藏「毕业院校 / 学历 / 专业」三字段（见下方表头与行渲染的 isSub 分支）。
+
+    // 部门分栏：整页统计与表格只看当前部门；部门人数角标（含在职/待离职，不含离职）
+    var deptCount = { '教学部': 0, '教研部': 0 };
+    allTeachers.forEach(function(t) {
+      var d = deptOf(t);
+      if (statusOf(t) === 'left') return;
+      if (deptCount[d] == null) deptCount[d] = 0;
+      deptCount[d]++;
+    });
+    // 防御：若存量数据出现第三种部门值，且当前选中的是它，则回落到教学部
+    if (filterDept !== '教学部' && filterDept !== '教研部' && !deptCount[filterDept]) filterDept = DEFAULT_DEPT;
+    var teachers = allTeachers.filter(function(t) { return deptOf(t) === filterDept; });
 
     // 统计：教师总数与学科组/岗位分布均【不含离职教师】。
     // 离职教师单独以「离职 X」呈现（见下方 stat-left），并在「离职教师」档位查看完整留存信息与历史待办；
@@ -205,7 +239,19 @@
 
     var html = '';
     html += '<div class="page-head"><h1 class="page-title">教师管理</h1>';
-    html += '<p class="page-sub">花名册 · 岗位英文编码 · 工龄动态计算 · 支持 Excel 批量更新</p></div>';
+    html += '<p class="page-sub">花名册 · 部门分栏（教学部 / 教研部）· 岗位英文编码 · 工龄动态计算 · 支持 Excel 批量更新</p></div>';
+
+    // 部门板块切换（两个板块共用一份花名册，按「部门」字段归集）
+    html += '<div class="tch-dept-boards">';
+    DEPTS.forEach(function(d) {
+      var n = deptCount[d] || 0;
+      var on = (filterDept === d);
+      html += '<button class="tch-dept' + (on ? ' active' : '') + '" onclick="App.views.teachers.setDept(\'' + d + '\')">';
+      html += '<span class="tdb-row"><span class="tdb-name">' + d + '</span><span class="tdb-num">' + n + '</span></span>';
+      html += '<span class="tdb-sub">' + (DEPT_DESC[d] || '') + '</span>';
+      html += '</button>';
+    });
+    html += '</div>';
 
     // 工具栏
     html += '<div class="teacher-toolbar">';
@@ -280,7 +326,10 @@
     // 按入职日期升序（老→新）
     list.sort(function(a, b) { return (a.entryDate || '').localeCompare(b.entryDate || ''); });
 
-    if (filterStatus === 'left') {
+    if (teachers.length === 0) {
+      // 本部门无人：给出归属引导（否则切过去一片空白，不知道数据去哪了）
+      html += deptEmptyHtml(allTeachers, isSub);
+    } else if (filterStatus === 'left') {
       html += renderLeaveTable(list, isSub);
     } else {
       html += '<div class="card table-card">';
@@ -345,7 +394,7 @@
       html += '<span class="codebook-item"><b>' + code + '</b> ' + POSITION_CODEBOOK[code] + '</span>';
     });
     html += '</p>';
-    html += '<p class="muted">💡 教师<b>状态标注在姓名栏</b>：在职（绿 ●）/ 待离职（橙 ▲）/ 离职（灰 ■，姓名划线），颜色 + 图标 + 文字三重标识，色觉障碍也可辨识；顶部统计条直接显示三类人数分布；点击任意教师行可<b>编辑资料</b>（岗位、学历、入职日期、证书、标签），并可删除；点击「学历」单元格可直接行内下拉选择（仅 本科 / 硕士，Esc 或点其他处取消）；标签支持「跨学科 / 离职 / 待离职」及自定义；上传 Excel 按「姓名 + 学科组」识别——已存在则更新、不存在则新增（已有标签不受影响，Excel 无学历列时不改动已有学历）；岗位列填中文全称（如"中级教研员"）或编码（如 IIR）均可，自动归一为编码；工龄不入库，按入职日期实时计算。</p>';
+    html += '<p class="muted">💡 <b>部门分栏</b>：顶部「教学部 / 教研部」是两个板块，共用同一份花名册，按每位教师的<b>部门</b>字段归集（未标注的老数据计入教学部）；「学科组」是另一维度（数学/英语/文综/理综），不决定板块归属。切换板块时学科组/岗位筛选会自动重置。教师<b>状态标注在姓名栏</b>：在职（绿 ●）/ 待离职（橙 ▲）/ 离职（灰 ■，姓名划线），颜色 + 图标 + 文字三重标识，色觉障碍也可辨识；顶部统计条直接显示三类人数分布；点击任意教师行可<b>编辑资料</b>（部门、学科组、岗位、学历、入职日期、证书、标签），并可删除；点击「学历」单元格可直接行内下拉选择（仅 本科 / 硕士，Esc 或点其他处取消）；标签支持「跨学科 / 离职 / 待离职」及自定义；上传 Excel 按「姓名 + 学科组」识别——已存在则更新、不存在则新增（已有标签不受影响，Excel 无学历列时不改动已有学历，无部门列时不改动已有部门）；岗位列填中文全称（如"中级教研员"）或编码（如 IIR）均可，自动归一为编码；工龄不入库，按入职日期实时计算。</p>';
     html += '</div>';
 
     container.innerHTML = html;
@@ -366,6 +415,58 @@
 
   // 状态档位切换
   function setStatusTab(k) { filterStatus = k; render(); }
+
+  // 部门板块切换（切栏目时重置学科组/岗位筛选，避免“切过去被旧筛选挡成空白”的假象）
+  function setDept(d) {
+    if (!d || d === filterDept) return;
+    filterDept = d;
+    filterSubject = '';
+    filterPos = '';
+    render();
+  }
+
+  // 教研部空态引导：说明「部门」字段怎么用；存量里岗位是教研员但未标部门的，可一键归入
+  function deptEmptyHtml(allTeachers, isSub) {
+    var h = '<div class="card tch-empty-dept">';
+    h += '<h3 class="ted-h">' + esc(filterDept) + '暂无教师</h3>';
+    h += '<p class="ted-p">教师的部门归属记录在「部门」字段（教学部 / 教研部），与「学科组」是两个维度。归属方式：① 点击教师行 → 编辑资料 → 改「部门」；② Excel 批量更新时填写「部门」列一次性归入。</p>';
+    if (!isSub) h += '<p class="ted-p muted">部门字段上线前的老数据未标注部门，统一按「教学部」统计。</p>';
+    var guess = guessCandidates(allTeachers);
+    if (!isSub && filterDept === '教研部' && guess.length) {
+      h += '<p class="ted-p ted-guess">检测到 <b>' + guess.length + '</b> 位岗位为「初/中/高级教研员」的教师尚未标注部门，可按岗位一键归入教研部（归入后仍可逐个修改）。</p>';
+      h += '<button class="btn btn-secondary btn-sm" onclick="App.views.teachers.guessDept()">按岗位归入教研部（' + guess.length + ' 人）</button>';
+    }
+    h += '</div>';
+    return h;
+  }
+
+  // 候选：教研员岗位、且尚未标注部门（部门字段为空）
+  function guessCandidates(allTeachers) {
+    return (allTeachers || []).filter(function(t) {
+      if (normDept(t && t.dept)) return false;
+      var pc = (t && t.positionCode) || '';
+      return pc === 'JIR' || pc === 'IIR' || pc === 'AIR';
+    });
+  }
+
+  // 一键按岗位归入当前部门（二次确认，列出将改动的人）
+  function guessDept() {
+    if (App.isSub()) { App.util.toast('子工作台只读，不可修改教师部门', 'warn'); return; }
+    var target = filterDept;
+    var guess = guessCandidates(getTeachers());
+    if (!guess.length) { App.util.toast('没有可归入的教师', 'warn'); return; }
+    var names = guess.slice(0, 8).map(function(t) { return t.name + '（' + posName(t.positionCode) + '）'; }).join('、');
+    if (guess.length > 8) names += ' 等';
+    if (!window.confirm('将以下 ' + guess.length + ' 位教师的部门改为「' + target + '」？\n\n' + names + '\n\n只改动「部门」字段，其它资料不变，之后可逐个再改。')) return;
+    var ids = {};
+    guess.forEach(function(t) { ids[t.id] = 1; });
+    var teachers = localTeachers().slice().map(function(t) {
+      return ids[t.id] ? Object.assign({}, t, { dept: target }) : t;
+    });
+    App.store.set('teachers', teachers);
+    App.util.toast('已将 ' + guess.length + ' 位教师归入' + target, 'ok');
+    render();
+  }
 
   // 编辑弹窗：状态下拉联动「离职信息」显隐
   function onStatusChange(val) {
@@ -544,13 +645,23 @@
     html += '<div class="ed-form">';
     html += '<div class="ed-row">';
     html += '<div class="ed-field"><label>姓名 <span class="req">*</span></label><input class="form-input" id="ed-name" value="' + esc(v('name')) + '"></div>';
-    html += '<div class="ed-field"><label>所属部门（学科组） <span class="req">*</span></label><select class="form-input" id="ed-subject">';
+    // 部门（决定该教师归入哪个板块）；新建时默认=当前所在板块
+    var curDept = isNew ? filterDept : deptOf(t);
+    html += '<div class="ed-field"><label>部门 <span class="req">*</span></label><select class="form-input" id="ed-dept">';
+    DEPTS.forEach(function(d) {
+      html += '<option value="' + d + '"' + (curDept === d ? ' selected' : '') + '>' + d + '</option>';
+    });
+    if (DEPTS.indexOf(curDept) < 0) {
+      html += '<option value="' + esc(curDept) + '" selected>' + esc(curDept) + '（原值）</option>';
+    }
+    html += '</select></div>';
+    html += '</div>';
+    html += '<div class="ed-row">';
+    html += '<div class="ed-field"><label>学科组 <span class="req">*</span></label><select class="form-input" id="ed-subject">';
     SUBJECT_GROUPS.forEach(function(sg) {
       html += '<option value="' + sg + '"' + sel('subjectGroup', sg) + '>' + sg + '</option>';
     });
     html += '</select></div>';
-    html += '</div>';
-    html += '<div class="ed-row">';
     html += '<div class="ed-field"><label>岗位</label><select class="form-input" id="ed-pos">';
     Object.keys(POSITION_CODEBOOK).forEach(function(code) {
       html += '<option value="' + code + '"' + sel('positionCode', code) + '>' + code + ' · ' + POSITION_CODEBOOK[code] + '</option>';
@@ -559,11 +670,11 @@
       html += '<option value="' + esc(t.positionCode) + '" selected>' + esc(t.positionCode) + '（未知）</option>';
     }
     html += '</select></div>';
-    html += '<div class="ed-field"><label>入职日期</label><input class="form-input" type="date" id="ed-entry" value="' + esc(v('entryDate')) + '"></div>';
     html += '</div>';
+    html += '<div class="ed-row">';
+    html += '<div class="ed-field"><label>入职日期</label><input class="form-input" type="date" id="ed-entry" value="' + esc(v('entryDate')) + '"></div>';
     // 在职状态（结构化字段，单一事实来源）
     var stV = isNew ? 'active' : (t.status || statusOf(t));
-    html += '<div class="ed-row">';
     html += '<div class="ed-field"><label>在职状态</label><select class="form-input" id="ed-status" onchange="App.views.teachers.onStatusChange(this.value)">';
     [['active', '在职'], ['pending', '待离职'], ['left', '离职']].forEach(function(o) {
       html += '<option value="' + o[0] + '"' + (stV === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
@@ -664,6 +775,7 @@
 
   function saveEdit(close) {
     var name = (document.getElementById('ed-name') || {}).value || '';
+    var dept = normDept((document.getElementById('ed-dept') || {}).value || '') || DEFAULT_DEPT;
     var subjectGroup = (document.getElementById('ed-subject') || {}).value || '';
     var positionCode = (document.getElementById('ed-pos') || {}).value || '';
     var entryDate = (document.getElementById('ed-entry') || {}).value || '';
@@ -678,9 +790,9 @@
     var statusFrom = (document.getElementById('ed-statusfrom') || {}).value || '';
     if (!statusFrom) statusFrom = entryDate; // 兜底：空则取入职日（按周判定在职的基准）
 
-    // 校验：姓名 + 所属部门（学科组）为必填项
+    // 校验：姓名 + 学科组为必填项（部门有默认值，不阻塞保存）
     if (!name.trim() || !subjectGroup) {
-      App.util.toast('姓名和所属部门（学科组）不能为空', 'bad');
+      App.util.toast('姓名和学科组不能为空', 'bad');
       return;
     }
     var keyOf = function(t) { return (t.name || '').trim() + '||' + (t.subjectGroup || ''); };
@@ -691,13 +803,14 @@
       if (edId == null) {
         // 新建：查重（姓名 + 学科组 已存在则阻止，避免产生重复主键）
         if (teachers.some(function(t) { return keyOf(t) === newKey; })) {
-          App.util.toast('已存在同名同部门的教师，请直接编辑该记录', 'bad');
+          App.util.toast('已存在同名同学科组的教师，请直接编辑该记录', 'bad');
           return;
         }
         var rec = {
           id: App.store.uid('tr'),
           name: name.trim(),
           subjectGroup: subjectGroup,
+          dept: dept,
           positionCode: positionCode,
           entryDate: entryDate,
           school: school.trim(),
@@ -720,12 +833,14 @@
         if (idx < 0) { close(); return; }
         // 编辑：查重（排除自身）
         if (teachers.some(function(t) { return t.id !== edId && keyOf(t) === newKey; })) {
-          App.util.toast('已存在同名同部门的教师，请调整姓名或部门', 'bad');
+          App.util.toast('已存在同名同学科组的教师，请调整姓名或学科组', 'bad');
           return;
         }
+        var prevDept = deptOf(teachers[idx]);
         teachers[idx] = Object.assign({}, teachers[idx], {
           name: name.trim(),
           subjectGroup: subjectGroup,
+          dept: dept,
           positionCode: positionCode,
           entryDate: entryDate,
           school: school.trim(),
@@ -740,8 +855,15 @@
         });
         App.store.set('teachers', teachers);
         close();
+        // 跨部门移动：当前板块里该教师会消失，必须明确告知，否则会被当成“编辑后不见了”
+        if (prevDept !== dept) {
+          App.util.toast('已保存：' + name.trim() + ' 已从' + prevDept + '移至' + dept + '（切换上方板块可见）', 'ok');
+          render();
+          return;
+        }
         App.util.toast('已保存', 'ok');
         render();
+        return;
       }
     } catch (err) {
       App.util.toast('保存失败：' + (err && err.message ? err.message : err), 'bad');
@@ -804,10 +926,18 @@
           if (!row || row.every(function(c) { return c == null || String(c).trim() === ''; })) continue;
           var name = cellVal(row, colIdx.name);
           var subjectGroup = cellVal(row, colIdx.subjectGroup);
+          // 部门列：无该列→undefined（不覆盖已有部门）；填了非部门值（如误填学科组）→当作学科组兜底，不当部门
+          var deptRaw = cellVal(row, colIdx.dept);
+          var deptVal = colIdx.dept == null ? undefined : normDept(deptRaw);
+          if (deptVal && DEPTS.indexOf(deptVal) < 0) {
+            if (!subjectGroup && SUBJECT_GROUPS.indexOf(canonSubject(deptVal)) >= 0) subjectGroup = deptVal;
+            deptVal = ''; // 无法识别的部门值不写入，避免教师被归到第三栏而“消失”
+          }
           if (!name || !subjectGroup) { parsed.push({ _skip: true, _reason: '缺姓名或学科组', row: ri + 1, name: name || '', subjectGroup: subjectGroup || '' }); continue; }
           parsed.push({
             name: String(name).trim(),
             subjectGroup: String(subjectGroup).trim(),
+            dept: deptVal, // undefined=不覆盖；''=留空则保持原值（新增时按教学部）
             positionCode: normPos(cellVal(row, colIdx.positionCode)),
             entryDate: parseEntryDate(cellVal(row, colIdx.entryDate)),
             school: (cellVal(row, colIdx.school) || '').toString().trim(),
@@ -829,14 +959,17 @@
   function cellVal(row, idx) { return (idx == null || idx < 0) ? null : (row[idx] == null ? null : row[idx]); }
 
   // 表头别名 → 字段列下标
+  // 注：一列只能映射到一个字段（used 去重），避免「所属部门（学科组）」这类复合表头
+  // 同时被「学科组」和「部门」抢走
   function resolveColumns(headerRow) {
-    var map = { name: null, subjectGroup: null, positionCode: null, entryDate: null, school: null, degree: null, major: null, certificates: null };
+    var map = { name: null, subjectGroup: null, dept: null, positionCode: null, entryDate: null, school: null, degree: null, major: null, certificates: null };
+    var used = {};
     Object.keys(HEADER_MAP).forEach(function(field) {
       for (var i = 0; i < headerRow.length; i++) {
         var h = headerRow[i];
-        if (!h) continue;
+        if (!h || used[i]) continue;
         if (HEADER_MAP[field].some(function(alias) { return h.indexOf(alias) >= 0; })) {
-          if (map[field] === null) map[field] = i;
+          if (map[field] === null) { map[field] = i; used[i] = 1; }
           break;
         }
       }
@@ -879,17 +1012,21 @@
     html += '<span class="ps-update">更新 <b>' + counts.update + '</b></span>';
     if (counts.skip) html += '<span class="ps-skip">跳过 <b>' + counts.skip + '</b></span>';
     html += '</div>';
-    html += '<div class="preview-note muted">按「姓名 + 学科组」识别：已存在→更新，不存在→新增。确认后将立即生效。</div>';
-    html += '<table class="preview-table"><thead><tr><th>#</th><th>姓名</th><th>学科组</th><th>岗位</th><th>入职</th><th>动作</th></tr></thead><tbody>';
+    html += '<div class="preview-note muted">按「姓名 + 学科组」识别：已存在→更新，不存在→新增。确认后将立即生效。表格无「部门」列时，已有教师的部门保持不变。</div>';
+    html += '<table class="preview-table"><thead><tr><th>#</th><th>姓名</th><th>部门</th><th>学科组</th><th>岗位</th><th>入职</th><th>动作</th></tr></thead><tbody>';
     actions.forEach(function(a, i) {
       var p = a.p || {};
       var cls = a.action;
       var label = a.action === 'add' ? '新增' : (a.action === 'update' ? '更新' : '跳过');
       if (a.action === 'skip') label += '<br><small class="muted">' + esc(a.reason || '') + '</small>';
       var posWarn = (p.positionCode && !POSITION_CODEBOOK[p.positionCode]) ? ' <small class="warn">未知岗位</small>' : '';
+      // 部门预览：新增看 Excel 值（缺省教学部）；更新看 Excel 值，若无该列则显示原部门（不变）
+      var deptShown = p.dept || (a.action === 'update' ? deptOf(a.old) : DEFAULT_DEPT);
+      var deptChanged = (a.action === 'update' && p.dept && p.dept !== deptOf(a.old));
       html += '<tr class="row-' + cls + '">';
       html += '<td class="mono muted">' + (i + 1) + '</td>';
       html += '<td>' + esc(p.name) + '</td>';
+      html += '<td>' + esc(deptShown) + (deptChanged ? ' <small class="warn">部门变动</small>' : '') + '</td>';
       html += '<td>' + esc(p.subjectGroup) + '</td>';
       html += '<td>' + esc(p.positionCode || '—') + posWarn + '</td>';
       html += '<td class="mono">' + esc(p.entryDate || '—') + '</td>';
@@ -927,12 +1064,15 @@
       };
       // 学历：仅当 Excel 提供了学历列才写入（undefined 时不覆盖/不新增键）
       if (p.degree !== undefined) rec.degree = p.degree;
+      // 部门：仅在 Excel 填了可识别值时才写入（undefined/'' 都不覆盖，避免误把教研部老师并回教学部）
+      if (p.dept) rec.dept = p.dept;
       if (a.action === 'update') {
         var old = teachers[a.idx];
         rec.id = old.id; // 保留原 id
         teachers[a.idx] = Object.assign({}, old, rec); // tags 等未提供字段保留原值
       } else {
         rec.id = App.store.uid('tr');
+        rec.dept = p.dept || DEFAULT_DEPT; // 新增默认教学部
         rec.tags = []; // Excel 导入默认无标签（在职）
         rec.status = 'active'; // Excel 批量导入均为在职
         rec.statusFrom = p.entryDate || ''; // 状态生效=入职日（按周判定在职基准）
@@ -945,11 +1085,13 @@
   // ---------- 下载标准模板 ----------
   function downloadTemplate() {
     var wb = XLSX.utils.book_new();
-    var header = ['姓名', '学科组', '岗位', '入职日期', '毕业院校', '学历', '专业', '证书'];
-    var sample = ['王静静', '数学', 'DOST', '2022-08-16', '安徽农业大学', '硕士', '农业工程', '初中数学、高中生物'];
-    var aoa = [header, sample, ['', '', '', '', '', '', '', ''], ['', '（岗位可填编码或中文全称，见"岗位编码"表；学历仅填 本科 / 硕士）', '', '', '', '', '', '']];
+    var header = ['姓名', '部门', '学科组', '岗位', '入职日期', '毕业院校', '学历', '专业', '证书'];
+    var sample = ['王静静', '教学部', '数学', 'DOST', '2022-08-16', '安徽农业大学', '硕士', '农业工程', '初中数学、高中生物'];
+    var blank = ['', '', '', '', '', '', '', '', ''];
+    var tipRow = ['', '（部门仅填 教学部 / 教研部）', '', '（岗位可填编码或中文全称，见"岗位编码"表；学历仅填 本科 / 硕士）', '', '', '', '', ''];
+    var aoa = [header, sample, blank, tipRow];
     var ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [{ wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 26 }, { wch: 8 }, { wch: 18 }, { wch: 30 }];
+    ws['!cols'] = [{ wch: 10 }, { wch: 9 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 26 }, { wch: 8 }, { wch: 18 }, { wch: 30 }];
     XLSX.utils.book_append_sheet(wb, ws, '教师信息');
 
     // 岗位编码对照表
@@ -973,6 +1115,10 @@
     onFilterChange: onFilterChange,
     onSearchChange: onSearchChange,
     setStatusTab: setStatusTab,
+    setDept: setDept,
+    guessDept: guessDept,
+    deptOf: deptOf,
+    normDept: normDept,
     onStatusChange: onStatusChange,
     teacherHistory: teacherHistory,
     openHistory: openHistory,

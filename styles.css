@@ -1691,6 +1691,23 @@ body { padding-bottom:34px; }
 .kanban-card.read-only{border-left:3px solid var(--accent,#4F46E5);background:var(--bg-subtle,#fafafa)}
 .kanban-card.read-only .kanban-card-note{color:var(--accent-text,#4338ca)}
 
+/* ===== 教师管理：部门板块切换（教学部 / 教研部） ===== */
+.tch-dept-boards { display:flex; gap:10px; margin:0 0 14px; flex-wrap:wrap; }
+.tch-dept { flex:1 1 200px; max-width:280px; display:flex; flex-direction:column; gap:3px; text-align:left; padding:10px 14px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg); cursor:pointer; font-family:inherit; transition:all .15s ease; }
+.tch-dept:hover { border-color:var(--accent); }
+.tch-dept.active { border-color:var(--accent); background:rgba(79,70,229,.07); background:color-mix(in srgb, var(--accent) 8%, var(--bg)); box-shadow:0 2px 8px rgba(79,70,229,.14); }
+.tch-dept .tdb-row { display:flex; align-items:baseline; gap:8px; }
+.tch-dept .tdb-name { font-size:15px; font-weight:700; color:var(--text); }
+.tch-dept .tdb-num { font-size:18px; font-weight:700; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+.tch-dept.active .tdb-name, .tch-dept.active .tdb-num { color:var(--accent); }
+.tch-dept .tdb-sub { font-size:12px; color:var(--text-muted); }
+/* 部门空态引导 */
+.tch-empty-dept { padding:18px 20px; }
+.tch-empty-dept .ted-h { margin:0 0 8px; font-size:15px; font-weight:700; }
+.tch-empty-dept .ted-p { margin:0 0 8px; font-size:13px; line-height:1.7; color:var(--text-secondary); }
+.tch-empty-dept .ted-guess { color:var(--text); }
+.tch-empty-dept .btn { margin-top:4px; }
+
 /* ===== 教师管理：状态档位切换（在职中 / 离职教师 / 全部） ===== */
 .tch-status-tabs { display:flex; gap:6px; margin:2px 0 8px; flex-wrap:wrap; }
 .tch-tab { padding:5px 14px; border:1px solid var(--border); border-radius:999px; background:var(--bg); color:var(--text-muted); font-size:13px; font-weight:600; cursor:pointer; transition:all .15s ease; }
