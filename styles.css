@@ -1701,9 +1701,6 @@ body { padding-bottom:34px; }
 .tch-dept .tdb-num { font-size:18px; font-weight:700; color:var(--text-muted); font-variant-numeric:tabular-nums; }
 .tch-dept.active .tdb-name, .tch-dept.active .tdb-num { color:var(--accent); }
 .tch-dept .tdb-sub { font-size:12px; color:var(--text-muted); }
-/* 哲师校区人员匹配提示条（教研部板块） */
-.tch-zs-bar { font-size:12px; line-height:1.9; }
-.tch-zs-bar .btn { margin-left:6px; vertical-align:middle; }
 /* 部门空态引导 */
 .tch-empty-dept { padding:18px 20px; }.tch-empty-dept .ted-h { margin:0 0 8px; font-size:15px; font-weight:700; }
 .tch-empty-dept .ted-p { margin:0 0 8px; font-size:13px; line-height:1.7; color:var(--text-secondary); }
